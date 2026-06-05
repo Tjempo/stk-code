@@ -30,6 +30,10 @@
 #include "karts/kart_properties.hpp"
 #include "graphics/material.hpp"
 #include "guiengine/modaldialog.hpp"
+#include "input/device_config.hpp"
+#include "input/device_manager.hpp"
+#include "input/input_device.hpp"
+#include "input/input_manager.hpp"
 #include "physics/physics.hpp"
 #include "network/network_config.hpp"
 #include "network/network_player_profile.hpp"
@@ -324,6 +328,7 @@ void LinearWorld::updateGraphics(float dt)
                 !m_karts[i]->isEliminated())
             {
                 checkForWrongDirection(i, dt);
+                checkForStuck(i, dt);
             }
         }   // for i <kart_amount
     }
@@ -1101,6 +1106,64 @@ void LinearWorld::checkForWrongDirection(unsigned int i, float dt)
     }
     
 }   // checkForWrongDirection
+
+//-----------------------------------------------------------------------------
+/** Checks if a kart is stuck (not moving). If so, displays a hint showing
+ *  the rescue key binding. Only done for local player karts.
+ *  \param i Kart id.
+ *  \param dt Time step size.
+ */
+void LinearWorld::checkForStuck(unsigned int i, float dt)
+{
+    AbstractKart *kart = m_karts[i].get();
+    if (!kart->getController()->isLocalPlayerController())
+        return;
+
+    // Only check during active racing (not countdown, loading, or finish)
+    if (!isActiveRacePhase())
+    {
+        m_kart_info[i].m_stuck_timer = 0.0f;
+        return;
+    }
+
+    // Don't show hint if kart is already being rescued/animated
+    if (kart->getKartAnimation())
+    {
+        m_kart_info[i].m_stuck_timer = 0.0f;
+        return;
+    }
+
+    const float speed_threshold = 1.0f;
+    if (fabsf(kart->getSpeed()) < speed_threshold)
+    {
+        m_kart_info[i].m_stuck_timer += dt;
+        if (m_kart_info[i].m_stuck_timer > 3.0f)
+            m_kart_info[i].m_stuck_timer = 3.0f;
+    }
+    else
+    {
+        m_kart_info[i].m_stuck_timer -= dt;
+        if (m_kart_info[i].m_stuck_timer < 0.0f)
+            m_kart_info[i].m_stuck_timer = 0.0f;
+    }
+
+    if (m_kart_info[i].m_stuck_timer >= 3.0f && m_race_gui)
+    {
+        InputDevice* device =
+            input_manager->getDeviceManager()->getLatestUsedDevice();
+        if (!device) return;
+        DeviceConfig* config = device->getConfiguration();
+        if (!config) return;
+        core::stringw rescue_key = config->getBindingAsString(PA_RESCUE);
+        m_race_gui->addMessage(_("%s to rescue", rescue_key), kart,
+                               /* time */ -1.0f,
+                               video::SColor(255,255,255,255),
+                               /*important*/ true,
+                               /*big font*/  false,
+                               /*outline*/   true);
+    }
+
+}   // checkForStuck
 
 //-----------------------------------------------------------------------------
 void LinearWorld::setLastTriggeredCheckline(unsigned int kart_index, int index)
